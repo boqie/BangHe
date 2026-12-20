@@ -1,0 +1,15 @@
+<Canvas xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="96" Height="96">
+ <Rectangle Name="Tile" Width="96" Height="96" RadiusX="24" RadiusY="24" Fill="#FFCB32"/>
+ <Path Fill="#DBB174" Stroke="#352117" StrokeLineJoin="Round" StrokeThickness="4" Data="M12 32 Q5 25 8 21 Q10 19 24 20 C36 9 61 9 73 20 Q86 19 88 21 Q91 25 84 32 C102 60 85 81 59 84 Q48 90 37 84 C11 81 -6 60 12 32Z"/>
+ <Path Fill="#AC7142" Data="M10 23 Q13 21 21 23 L13 29Z M86 23 Q83 21 75 23 L83 29Z"/>
+ <Path Fill="#C29257" Data="M44 15 Q48 13 52 15 Q51 22 48 26 Q45 22 44 15 M33 18 L38 16 40 25 Q36 24 33 18 M63 18 L58 16 56 25 Q60 24 63 18"/>
+ <Path Fill="#F9D8A0" Data="M7 56 Q14 64 25 60 L48 54 71 60 Q82 64 89 56 Q84 77 59 82 Q48 88 37 82 Q12 77 7 56Z"/>
+ <Path Fill="#402319" Data="M22 56 Q48 66 74 56 Q70 65 61 66 C56 81 40 81 35 66 Q26 65 22 56Z"/>
+ <Path Fill="#F07A63" Data="M40 72 Q48 65 56 72 Q48 79 40 72Z"/>
+ <Path Fill="#FFFCED" Data="M32 58 L39 59 38 69 Q34 67 32 58 M64 58 L57 59 58 69 Q62 67 64 58"/>
+ <Path Fill="#FFF3D7" Stroke="#925631" StrokeThickness="1.5" Data="M48 54 C42 66 20 62 24 51 Q28 42 48 46 Q68 42 72 51 C76 62 54 66 48 54Z"/>
+ <Path Fill="#BF834D" Data="M34 40 Q48 45 62 40 L55 49 48 54 41 49 Z"/>
+ <Path Fill="#47251A" Data="M41 47 Q48 45 55 47 Q56 50 48 55 Q40 50 41 47Z"/>
+ <Path Fill="#291B16" Data="M21 34 Q32 31 43 42 C34 43 26 44 21 34Z M75 34 Q64 31 53 42 C62 43 70 44 75 34Z"/>
+ <Path Stroke="#86512F" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M41 32 L44 36 M55 32 L52 36 M26 55 L14 58 M70 55 L82 58 M27 59 L18 64 M69 59 L78 64"/>
+</Canvas>

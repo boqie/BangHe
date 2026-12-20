@@ -1,0 +1,38 @@
+<Canvas xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="380" Height="310">
+  <Canvas.Resources>
+    <Style TargetType="Path">
+      <Setter Property="Stroke" Value="#2C211F"/>
+      <Setter Property="StrokeThickness" Value="6"/>
+      <Setter Property="StrokeLineJoin" Value="Round"/>
+      <Setter Property="StrokeStartLineCap" Value="Round"/>
+      <Setter Property="StrokeEndLineCap" Value="Round"/>
+    </Style>
+  </Canvas.Resources>
+  <Ellipse Width="246" Height="30" Canvas.Left="59" Canvas.Top="274" Fill="#33241612"/>
+  <Path Fill="#FF9C32" Data="M120 262 C50 301 15 245 43 219 C60 203 86 220 70 237 Q67 255 113 228 Z"/>
+  <Path Fill="#FFAE3D" Data="M110 174 Q74 210 97 268 Q75 295 137 289 L209 289 Q263 299 246 268 Q267 215 214 169Z"/>
+  <Ellipse Width="100" Height="81" Canvas.Left="123" Canvas.Top="205" Fill="#FFF6DD"/>
+  <Path Fill="#FFF6DD" Data="M132 290 C149 260 111 247 96 268 Q74 293 132 290Z M205 290 C192 257 229 248 246 268 Q267 293 205 290Z"/>
+  <Path Fill="#FFB23E" Data="M72 121 Q56 18 105 53 L136 75 Q164 67 193 75 L241 48 Q264 38 253 123 C298 190 242 212 164 212 C80 212 24 185 72 121 Z"/>
+  <Path Fill="#FF8765" StrokeThickness="0" Data="M82 103 Q76 54 93 66 L119 83Z M214 84 L239 65 Q247 60 243 104Z"/>
+  <Path Fill="#E57623" StrokeThickness="0" Data="M132 79 Q145 120 151 76 L158 75 Q168 135 177 75 L186 77 Q192 118 201 78 Q168 69 132 79 M57 150 L84 158 L58 162 M60 172 L87 172 L65 181"/>
+  <Path Fill="#FFF6DD" StrokeThickness="0" Data="M76 190 C104 128 153 176 174 145 C192 168 233 137 252 185 Q195 229 76 190Z"/>
+  <Path StrokeThickness="8" Data="M110 125 L141 138 M204 137 L232 124"/>
+  <Ellipse Width="13" Height="18" Canvas.Left="126" Canvas.Top="135" Fill="#2C211F"/>
+  <Ellipse Width="13" Height="18" Canvas.Left="207" Canvas.Top="135" Fill="#2C211F"/>
+  <Ellipse Width="22" Height="11" Canvas.Left="91" Canvas.Top="153" Fill="#FF8E76"/>
+  <Ellipse Width="22" Height="11" Canvas.Left="230" Canvas.Top="153" Fill="#FF8E76"/>
+  <Path StrokeThickness="4" Fill="#2C211F" Data="M168 151 L181 151 L175 157 Z M175 157 Q164 170 153 162 M175 157 Q184 170 196 161"/>
+  <Path StrokeThickness="4" Data="M62 149 L37 141 M62 161 L32 165 M265 150 L288 143 M266 160 L290 165"/>
+  <Path Fill="#FFB23E" Data="M105 218 C130 249 170 196 170 232 Q167 265 111 252"/>
+  <Canvas>
+    <Canvas.RenderTransform><RotateTransform x:Name="Swing" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" CenterX="236" CenterY="225"/></Canvas.RenderTransform>
+    <Path Fill="#B1602F" Data="M212 252 Q270 154 288 55 C293 15 353 24 343 64 Q324 110 248 237 L235 265 Q213 273 212 252Z"/>
+    <Path Fill="#E5984B" StrokeThickness="0" Data="M237 220 L292 58 Q298 23 327 40 Q332 54 320 78 Z"/>
+    <Path Stroke="#864526" StrokeThickness="4" Data="M309 56 Q307 74 298 89 M311 91 L291 135 M227 235 L243 242"/>
+    <Path Stroke="#FFD786" StrokeThickness="5" Data="M302 53 L290 89"/>
+  </Canvas>
+  <Path Fill="#FFB23E" Data="M197 218 Q210 218 222 205 Q246 192 254 214 C260 249 201 263 194 242"/>
+  <Path StrokeThickness="3" Data="M243 210 L251 220 M235 215 L243 225"/>
+  <Path Fill="#FF7032" StrokeThickness="0" Data="M42 54 L15 36 L23 23 L49 45Z M44 73 L11 79 L10 65 L44 64Z"/>
+</Canvas>
