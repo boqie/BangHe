@@ -2,10 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Media;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -23,17 +23,22 @@ namespace BangHe
     internal sealed class Program
     {
         const string Settings = @"HKEY_CURRENT_USER\Software\BangHe";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string StartupArgument = "--startup";
         const int DiscoveryGrace = 10;
         readonly int[] limits = { 0, 15, 30, 60, 300, 600, 900, 1200, 1500, 1800, 2700, 3600 };
         readonly Budget chat = new Budget(), videos = new Budget();
         readonly Stopwatch clock = Stopwatch.StartNew();
         Window panel, popup;
         ObjectAnimationUsingKeyFrames gif;
+        AnimationLibrary animations;
+        string animationName = AnimationLibrary.DefaultName;
+        bool changingAnimation;
         double popupSide;
         Forms.NotifyIcon tray;
-        SoundPlayer sound;
-        MediaPlayer customSound;
-        string soundPath;
+        MediaPlayer soundPlayer;
+        string soundPath, embeddedWave;
+        double volume;
         readonly DispatcherTimer soundLimit = new DispatcherTimer();
         volatile bool enabled, block, locked, closeDouyin, closeYouTube;
         volatile int generation;
@@ -45,6 +50,7 @@ namespace BangHe
         Watch.WindowEvent windowEvent;
         IntPtr foregroundHook, showHook, activeWindow, activeBrowser;
         double fastUntil, nextProbe, nextChatCheck;
+        double channelSeenUntil;
         DispatcherTimer scan;
         bool quitting;
         int total, chatLimit, videosLimit;
@@ -73,21 +79,22 @@ namespace BangHe
             if (args.Contains("--check")) return Detect() != null ? 0 : 1;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             bool smoke = args.Contains("--smoke");
+            bool startInTray = args.Contains(StartupArgument);
             bool first;
             using (var mutex = new Mutex(true, smoke ? @"Local\BangHeCheck" : @"Local\BangHeDesktop", out first))
             {
                 if (!first)
                 {
-                    if (!smoke) MessageBox.Show("棒喝已在运行。请双击任务栏托盘中的猫猫。", "棒喝");
+                    if (!smoke && !startInTray) MessageBox.Show("棒喝已在运行。请双击任务栏托盘中的猫猫。", "棒喝");
                     return 0;
                 }
                 var program = new Program();
-                program.Start(smoke);
+                program.Start(smoke, startInTray);
                 return app.Run();
             }
         }
 
-        void Start(bool smoke)
+        void Start(bool smoke, bool startInTray)
         {
             panel = (Window)Resource("Main");
             panel.MaxHeight = SystemParameters.WorkArea.Height - 8;
@@ -97,16 +104,10 @@ namespace BangHe
             };
             Find<Button>("Minimize").Click += delegate { panel.WindowState = WindowState.Minimized; };
             Find<Button>("HidePanel").Click += delegate { panel.Hide(); };
-            gif = LoadGif();
-            var portrait = Find<Image>("Portrait");
-            portrait.Source = (ImageSource)gif.KeyFrames[0].Value;
+            SetupAnimations(smoke);
             SetupSlider("SizePercent", 80);
             SetupSlider("Transparency", 10);
             UpdateAppearance();
-            portrait.IsVisibleChanged += delegate
-            {
-                portrait.BeginAnimation(Image.SourceProperty, portrait.IsVisible ? gif : null);
-            };
             Find<Viewbox>("Brand").Child = (Canvas)Resource("Mark");
             var mascot = (Canvas)Resource("Mascot");
             var face = (Canvas)Resource("Mark");
@@ -125,13 +126,17 @@ namespace BangHe
             tray.DoubleClick += delegate { Open(); };
             date = DateTime.Today.ToString("yyyyMMdd");
             total = Read("Date", 0) == int.Parse(date) ? Read("Total", 0) : 0;
-            sound = new SoundPlayer(Assembly.GetExecutingAssembly().GetManifestResourceStream("Bonk.wav"));
-            sound.Load();
             SetupSound();
+            SetupStartup(RunKey);
+            Find<Button>("ManageClose").Click += delegate { Find<RadioButton>("More").IsChecked = true; };
             var main = Find<CheckBox>("Enabled");
             var blockToggle = Find<CheckBox>("Block");
             var douyinToggle = Find<CheckBox>("CloseDouyin");
             var youtubeToggle = Find<CheckBox>("CloseYouTube");
+            var startupToggle = Find<CheckBox>("AutoStart");
+            AutomationProperties.SetHelpText(startupToggle, (string)((ToolTip)((DockPanel)startupToggle.Parent).ToolTip).Content);
+            foreach (var setting in new [] { blockToggle, douyinToggle, youtubeToggle })
+                SetupHelp(setting);
             var audio = Find<CheckBox>("Audio");
             main.IsChecked = Read("Enabled", 1) == 1;
             blockToggle.IsChecked = Read("Block", 0) == 1;
@@ -147,21 +152,6 @@ namespace BangHe
             SetupLimit("Videos", 30);
             Update();
             Find<Button>("Test").Click += delegate { Play("试打一下，准备好了吗？", new WindowInteropHelper(panel).Handle, false); };
-            Find<Button>("Probe").Click += delegate
-            {
-                var button = Find<Button>("Probe");
-                button.IsEnabled = false;
-                Feedback("正在检查可见的微信窗口…");
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    var result = Detect();
-                    panel.Dispatcher.BeginInvoke(new Action(delegate
-                    {
-                        button.IsEnabled = true;
-                        Feedback(result ?? "未匹配。请先打开视频号并保持窗口可见");
-                    }));
-                });
-            };
             Find<Button>("Quit").Click += delegate { Quit(); };
             panel.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args)
             {
@@ -193,12 +183,91 @@ namespace BangHe
                 SystemEvents.SessionSwitch += Session;
                 channels.Suppress(Watch.MinimizedWechat());
                 timer.Tick += Tick;
-                Open();
+                if (!startInTray) Open();
             }
             timer.Start();
         }
 
         void Open() { panel.Show(); panel.WindowState = WindowState.Normal; panel.Activate(); }
+
+        void SetupHelp(CheckBox setting)
+        {
+            var button = Find<Button>(setting.Name + "Help");
+            var tip = (ToolTip)button.ToolTip;
+            AutomationProperties.SetHelpText(setting, (string)tip.Content);
+            AutomationProperties.SetHelpText(button, (string)tip.Content);
+            tip.PlacementTarget = button;
+            tip.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            button.Click += delegate { tip.IsOpen = true; };
+            button.MouseLeave += delegate { tip.IsOpen = false; };
+            button.LostKeyboardFocus += delegate { tip.IsOpen = false; };
+            button.IsVisibleChanged += delegate { if (!button.IsVisible) tip.IsOpen = false; };
+            button.KeyDown += delegate(object sender, System.Windows.Input.KeyEventArgs args)
+            {
+                if (args.Key == System.Windows.Input.Key.Escape) tip.IsOpen = false;
+            };
+            panel.Deactivated += delegate { tip.IsOpen = false; };
+        }
+
+        static string StartupCommand()
+        {
+            return "\"" + Assembly.GetExecutingAssembly().Location + "\" " + StartupArgument;
+        }
+
+        static string StartupEntry(string key, bool? enable)
+        {
+            using (var run = enable.HasValue ? Registry.CurrentUser.CreateSubKey(key) : Registry.CurrentUser.OpenSubKey(key))
+            {
+                if (run == null) return null;
+                object existing = run.GetValue("BangHe", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                string command = existing == null ? null : existing.ToString();
+                if (command != null && !command.EndsWith("\" " + StartupArgument, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("系统中已有同名启动项，请先检查 Windows 启动设置。");
+                if (!enable.HasValue) return command;
+                if (enable.Value)
+                {
+                    if (StartupCommand().Length > 260) throw new InvalidOperationException("程序路径过长，请将棒喝移到较短的路径后重试。");
+                    run.SetValue("BangHe", StartupCommand(), RegistryValueKind.String);
+                }
+                else run.DeleteValue("BangHe", false);
+                return run.GetValue("BangHe") as string;
+            }
+        }
+
+        void SetupStartup(string key)
+        {
+            var toggle = Find<CheckBox>("AutoStart");
+            var hint = Find<TextBlock>("StartupHint");
+            string defaultHint = hint.Text;
+            try
+            {
+                string entry = StartupEntry(key, null);
+                toggle.IsChecked = entry != null;
+                if (entry != null && !string.Equals(entry, StartupCommand(), StringComparison.OrdinalIgnoreCase))
+                    hint.Text = "启动项指向其他路径，关闭再开启可改为当前版本";
+            }
+            catch (Exception error)
+            {
+                toggle.IsEnabled = false;
+                hint.Text = error is InvalidOperationException ? error.Message : "无法读取启动设置，请检查系统权限";
+                return;
+            }
+            toggle.Click += delegate
+            {
+                bool requested = toggle.IsChecked == true;
+                try
+                {
+                    string entry = StartupEntry(key, requested);
+                    if (entry != (requested ? StartupCommand() : null)) throw new IOException("启动设置未生效。");
+                    hint.Text = defaultHint;
+                }
+                catch (Exception error)
+                {
+                    toggle.IsChecked = !requested;
+                    MessageBox.Show(panel, error.Message, "无法更改开机自动启动", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+        }
         void Quit()
         {
             quitting = true;
@@ -210,7 +279,12 @@ namespace BangHe
             SystemEvents.SessionSwitch -= Session;
             tray.Dispose();
             StopSound();
-            sound.Dispose();
+            if (embeddedWave != null)
+            {
+                try { File.Delete(embeddedWave); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             Application.Current.Shutdown(Environment.ExitCode);
         }
 
@@ -252,9 +326,9 @@ namespace BangHe
                 if ((box.Name == "CloseDouyin" || box.Name == "CloseYouTube") && box.IsChecked == true)
                 {
                     string target = box.Name == "CloseDouyin" ? "抖音网页标签或抖音客户端主窗口" : "YouTube 网页标签";
-                    if (MessageBox.Show(panel, "合并计时到点时，若当前使用的是" + target +
+                    if (MessageBox.Show(panel, "视频使用时间达到设定间隔时，若当前使用的是" + target +
                         "，将尝试关闭它。未保存的内容可能丢失。若为最后一个标签，浏览器窗口也可能关闭。继续吗？",
-                        "开启提醒时关闭", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+                        "开启自动关闭", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
                     {
                         box.IsChecked = false;
                         return;
@@ -295,7 +369,9 @@ namespace BangHe
             chatLimit = limits[Find<ComboBox>("Chat").SelectedIndex];
             videosLimit = limits[Find<ComboBox>("Videos").SelectedIndex];
             Find<TextBlock>("CloseStatus").Text = videosLimit == 0 ? "视频计时已关闭，不会自动关闭窗口" :
-                closeDouyin || closeYouTube ? "仅关闭前台匹配的标签或抖音主窗口 · TikTok 只提醒" : "开关关闭时只提醒，不关闭窗口";
+                closeDouyin || closeYouTube ? "到时间自动关闭 " + (closeDouyin && closeYouTube ? "抖音、YouTube" : closeDouyin ? "抖音" : "YouTube") : "到时间只提醒，不关闭视频页面";
+            Find<TextBlock>("CloseHint").Text = videosLimit == 0 ? "视频计时已关闭，抖音和 YouTube 的设置暂不生效" :
+                "关闭开关后只提醒。TikTok 始终只提醒。";
             if (previousChat != chatLimit) chat.Reset();
             if (previousVideos != videosLimit) videos.Reset();
             if (enabled != wasEnabled)
@@ -314,6 +390,7 @@ namespace BangHe
             tray.Text = enabled ? "棒喝 · 监督中" : "棒喝 · 已暂停";
             Find<TextBlock>("Mood").Text = enabled ? "监督中" : "已暂停";
             Find<TextBlock>("Policy").Text = "发现页视频号 " + DiscoveryGrace + " 秒 · 好友分享立即" + (block ? "拦截" : "提醒");
+            ShowChannelStatus(false, "");
             Display(enabled ? "等待目标窗口" : "已暂停所有检测");
         }
 
@@ -328,7 +405,19 @@ namespace BangHe
             Find<TextBlock>("ChatTime").Text = chatLimit == 0 ? "—" : Elapsed(chat);
             Find<TextBlock>("SiteTime").Text = videosLimit == 0 ? "—" : Elapsed(videos);
         }
-        void Feedback(string text) { Find<TextBlock>("Result").Text = text; }
+        void ShowChannelStatus(bool detected, string detail = null)
+        {
+            channelSeenUntil = detected ? clock.Elapsed.TotalSeconds + 1 : 0;
+            var status = Find<TextBlock>("ChannelStatus");
+            string text = !enabled || locked ? "已暂停检测" : detected ? "已检测到正在使用视频号" : "未检测到视频号";
+            if (status.Text != text)
+            {
+                status.Text = text;
+                Find<System.Windows.Shapes.Ellipse>("ChannelDot").Fill = detected ? Brushes.SeaGreen : Brushes.DarkGray;
+                detail = detail ?? "";
+            }
+            if (detail != null) Find<TextBlock>("Result").Text = detail;
+        }
 
         static string Detect()
         {
@@ -393,7 +482,13 @@ namespace BangHe
 
         void Tick(object sender, EventArgs args)
         {
-            if (!enabled || locked) return;
+            if (!enabled || locked)
+            {
+                ShowChannelStatus(false);
+                return;
+            }
+            if (channelSeenUntil > 0 && clock.Elapsed.TotalSeconds >= channelSeenUntil)
+                ShowChannelStatus(false);
             if (date != DateTime.Today.ToString("yyyyMMdd")) { date = DateTime.Today.ToString("yyyyMMdd"); total = 0; }
             var handle = Watch.GetForegroundWindow();
             var app = Watch.AppName(handle);
@@ -401,14 +496,14 @@ namespace BangHe
             double now = clock.Elapsed.TotalSeconds;
             string video = VideoActivity(app, handle, now);
             if (chat.Step(now, wechat, chatLimit))
-                Hit("微信已用 " + UsedLabel(chat) + "，回来啦！", handle);
+                Hit("微信已用 " + UsedLabel(chat), handle);
             if (videos.Step(now, video != "", videosLimit))
             {
                 Hit("已经刷了 " + UsedLabel(videos) + " 啦！", handle);
                 CloseVideo(handle, app, video);
             }
-            Display(wechat ? "当前 · 微信" : video != "" ? "当前 · " + video : "等待目标窗口");
             Observe(handle, wechat);
+            Display(wechat ? (channelSeenUntil > 0 ? "当前 · 微信视频号" : "当前 · 微信") : video != "" ? "当前 · " + video : "等待目标窗口");
         }
 
         void CloseVideo(IntPtr handle, string app, string video)
@@ -429,6 +524,7 @@ namespace BangHe
 
         void Observe(IntPtr handle, bool wechat)
         {
+            if (activeWindow != handle || !wechat) ShowChannelStatus(false);
             if (!wechat)
             {
                 scan.Stop();
@@ -462,6 +558,7 @@ namespace BangHe
             }
             if (browser == IntPtr.Zero)
             {
+                ShowChannelStatus(false);
                 if (Watch.Restored(handle)) channels.LeftSharedPanel();
                 if (!channels.IsSuppressed(handle) || !Watch.Restored(handle)) return;
                 if (block && now >= nextChatCheck)
@@ -470,12 +567,11 @@ namespace BangHe
                     if (ChatTab.Selected(handle))
                     {
                         channels.Suppress(IntPtr.Zero);
-                        Feedback("已回到聊天 · 下次进入立即提醒");
+                        ShowChannelStatus(false, "已回到聊天");
                         return;
                     }
                 }
-                if (channels.ObserveExit(handle, true, now))
-                    Feedback("已离开视频号 · 下次进入再提醒");
+                channels.ObserveExit(handle, true, now);
                 return;
             }
             if (pending || now < nextProbe) return;
@@ -502,12 +598,12 @@ namespace BangHe
                                 || !Watch.Attached(handle, matchedBrowser)) return;
                             if (!channels.Ready(handle, matchedBrowser, target.Shared, clock.Elapsed.TotalSeconds, DiscoveryGrace))
                             {
-                                if (!target.Shared && !channels.IsSuppressed(handle))
-                                    Feedback("发现页视频号 · " + channels.Remaining(clock.Elapsed.TotalSeconds, DiscoveryGrace) + " 秒后棒喝");
+                                ShowChannelStatus(true, !target.Shared && !channels.IsSuppressed(handle)
+                                    ? channels.Remaining(clock.Elapsed.TotalSeconds, DiscoveryGrace) + " 秒后棒喝" : null);
                                 return;
                             }
                             announced = true;
-                            Feedback((target.Shared ? "分享视频号" : "发现页视频号") + (block ? " · 正在拦截…" : " · 仅提醒"));
+                            ShowChannelStatus(true, block ? "正在拦截…" : "已提醒");
                             Hit(target.Shared ? "朋友只发了一条！" : "视频号，打住！", handle);
                         }));
                         if (announced && target.Shared && current())
@@ -518,7 +614,7 @@ namespace BangHe
                                 bool changed;
                                 var remaining = Watch.Channels(handle, out changed);
                                 sharedClosed = !Watch.Attached(handle, matchedBrowser) || changed || (remaining != null && !remaining.Shared);
-                                result = sharedClosed ? "分享的视频号已离开" : "已请求关闭分享视频 · 未确认结果";
+                                result = sharedClosed ? "已关闭分享的视频号" : "已请求关闭";
                             }
                         }
                         else if (announced && current())
@@ -542,18 +638,18 @@ namespace BangHe
                             }
                             else if (invoked) Thread.Sleep(450);
                             if (returnedToChat)
-                                result = "已切回聊天 · 下次进入立即提醒";
+                                result = "已切回聊天";
                             else if (!Watch.Attached(handle, matchedBrowser))
-                                result = switched ? "已切换 · 视频号页面已离开" : "视频号页面已离开";
+                                result = "已离开视频号";
                             else if (current())
                             {
                                 var confirmed = Watch.Channels(handle);
                                 if (!target.IconOnly && confirmed != null && !confirmed.Shared && confirmed.BrowserHandle == matchedBrowser
                                     && Automation.Compare(target.Document, confirmed.Document)
                                     && confirmed.Minimize(current))
-                                    result = "已请求最小化一次 · 恢复后可切回聊天";
+                                    result = "已请求最小化微信";
                                 else if (confirmed == null)
-                                    result = "当前未检测到视频号";
+                                    result = "已提醒";
                             }
                         }
                     }
@@ -566,12 +662,17 @@ namespace BangHe
                     if (returnedToChat) channels.Suppress(IntPtr.Zero);
                     if (sharedClosed || (otherPage && activeBrowser == browser)) channels.LeftSharedPanel();
                     if (!found && otherPage && activeBrowser == browser) channels.ClearDiscovery();
-                    if (activeBrowser == browser && handle == Watch.GetForegroundWindow()
-                        && Watch.Browser(handle) == browser
-                        && channels.ObserveExit(handle, otherPage, clock.Elapsed.TotalSeconds))
-                        Feedback("已离开视频号 · 下次进入再提醒");
-                    if (!announced || !block) return;
-                    Feedback(result ?? "未能安全操作 · 已挥棒提醒");
+                    if (handle != Watch.GetForegroundWindow() || activeWindow != handle) return;
+                    if (activeBrowser == browser && Watch.Browser(handle) == browser)
+                    {
+                        channels.ObserveExit(handle, otherPage, clock.Elapsed.TotalSeconds);
+                        if (!found && otherPage) ShowChannelStatus(false);
+                    }
+                    if (announced && block)
+                    {
+                        bool stillVisible = !returnedToChat && !sharedClosed && Watch.Restored(handle) && Watch.Attached(handle, matchedBrowser);
+                        ShowChannelStatus(stillVisible, result ?? "本次仅提醒");
+                    }
                 }));
             });
         }
@@ -590,9 +691,16 @@ namespace BangHe
 
         void SetupSound()
         {
+            var slider = Find<Slider>("Volume");
+            slider.Value = Read("Volume", 100);
+            SetVolume(slider.Value);
+            slider.ValueChanged += delegate
+            {
+                SetVolume(slider.Value);
+                Save("Volume", (int)slider.Value);
+            };
             soundPath = Registry.GetValue(Settings, "SoundPath", "") as string ?? "";
             ShowSoundName();
-            soundLimit.Interval = gif.Duration.TimeSpan;
             soundLimit.Tick += delegate { StopSound(); };
             Find<Button>("ChooseSound").Click += delegate
             {
@@ -611,6 +719,13 @@ namespace BangHe
                 if (soundLimit.IsEnabled) StopSound();
                 else PlaySound(true);
             };
+        }
+
+        void SetVolume(double percent)
+        {
+            volume = percent / 100;
+            Find<TextBlock>("VolumeValue").Text = percent + "%";
+            if (soundPlayer != null) soundPlayer.Volume = volume;
         }
 
         static bool Available(string path)
@@ -640,9 +755,8 @@ namespace BangHe
         {
             soundLimit.Stop();
             Find<Button>("PreviewSound").Content = "试听";
-            sound.Stop();
-            var player = customSound;
-            customSound = null;
+            var player = soundPlayer;
+            soundPlayer = null;
             if (player != null) player.Close();
         }
 
@@ -651,69 +765,153 @@ namespace BangHe
             StopSound();
             ShowSoundName();
             if (preview) Find<Button>("PreviewSound").Content = "停止";
-            soundLimit.Interval = gif.Duration.TimeSpan;
+            soundLimit.Interval = preview ? TimeSpan.FromSeconds(30) : gif.Duration.TimeSpan;
             soundLimit.Start();
-            if (!Available(soundPath))
+            OpenSound(Available(soundPath) ? soundPath : null);
+        }
+
+        string EmbeddedWave()
+        {
+            if (embeddedWave == null)
+                embeddedWave = Path.Combine(Path.GetTempPath(), "BangHe-" + Guid.NewGuid().ToString("N") + ".wav");
+            if (!File.Exists(embeddedWave))
             {
-                soundLimit.Interval = TimeSpan.FromSeconds(3);
-                sound.Play();
-                return;
+                using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bonk.wav"))
+                using (var output = new FileStream(embeddedWave, FileMode.CreateNew, FileAccess.Write))
+                    input.CopyTo(output);
             }
-            var player = new MediaPlayer { Volume = 1 };
-            customSound = player;
-            player.MediaEnded += delegate { if (customSound == player) StopSound(); };
-            player.MediaFailed += delegate { if (customSound == player) SoundFailed(); };
+            return embeddedWave;
+        }
+
+        void OpenSound(string path)
+        {
+            var player = new MediaPlayer { Volume = volume };
+            soundPlayer = player;
+            player.MediaEnded += delegate { if (soundPlayer == player) StopSound(); };
+            player.MediaFailed += delegate { if (soundPlayer == player) SoundFailed(path); };
             try
             {
-                player.Open(new Uri(soundPath));
+                player.Open(new Uri(path ?? EmbeddedWave()));
                 player.Play();
             }
-            catch (Exception) { SoundFailed(); }
+            catch (Exception) { SoundFailed(path); }
         }
 
-        void SoundFailed()
+        void SoundFailed(string path)
         {
-            StopSound();
-            Find<TextBlock>("SoundName").Text = "解码失败 · 使用默认";
-            sound.Play();
-        }
-
-        static ObjectAnimationUsingKeyFrames LoadGif()
-        {
-            var animation = new ObjectAnimationUsingKeyFrames();
-            int elapsed = 0;
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bonk.gif"))
-            using (var source = System.Drawing.Image.FromStream(stream))
-            using (var canvas = new System.Drawing.Bitmap(source.Width, source.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            if (path == null)
             {
-                var delays = source.GetPropertyItem(0x5100).Value;
-                var dimension = System.Drawing.Imaging.FrameDimension.Time;
-                int count = source.GetFrameCount(dimension);
-                var rect = new System.Drawing.Rectangle(0, 0, canvas.Width, canvas.Height);
-                for (int index = 0; index < count; index++)
-                {
-                    source.SelectActiveFrame(dimension, index);
-                    using (var graphics = System.Drawing.Graphics.FromImage(canvas))
-                    {
-                        graphics.Clear(System.Drawing.Color.Transparent);
-                        graphics.DrawImageUnscaled(source, 0, 0);
-                    }
-                    var data = canvas.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, canvas.PixelFormat);
-                    try
-                    {
-                        var frame = BitmapSource.Create(canvas.Width, canvas.Height, 96, 96, PixelFormats.Pbgra32, null,
-                            data.Scan0, data.Stride * canvas.Height, data.Stride);
-                        frame.Freeze();
-                        var pose = BaseballBat.Compose(frame, index);
-                        animation.KeyFrames.Add(new DiscreteObjectKeyFrame(pose, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(elapsed))));
-                    }
-                    finally { canvas.UnlockBits(data); }
-                    elapsed += Math.Max(10, BitConverter.ToInt32(delays, index * 4) * 10);
-                }
+                StopSound();
+                Find<TextBlock>("SoundName").Text = "音效播放失败";
+                return;
             }
-            animation.Duration = TimeSpan.FromMilliseconds(elapsed);
-            animation.Freeze();
-            return animation;
+            var failed = soundPlayer;
+            soundPlayer = null;
+            failed.Close();
+            Find<TextBlock>("SoundName").Text = "解码失败 · 使用默认";
+            OpenSound(null);
+        }
+
+        void SetupAnimations(bool smoke)
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BangHe", "Animations");
+            animations = new AnimationLibrary(folder);
+            gif = animations.Load(AnimationLibrary.DefaultName);
+            var portrait = Find<Image>("Portrait");
+            portrait.IsVisibleChanged += delegate { PreviewAnimation(); };
+            PreviewAnimation();
+            var list = Find<ComboBox>("AnimationList");
+            try { list.ItemsSource = animations.Names(); }
+            catch (Exception) { list.ItemsSource = new[] { AnimationLibrary.DefaultName }; }
+            list.SelectedIndex = 0;
+            list.SelectionChanged += async delegate
+            {
+                string selected = list.SelectedItem as string;
+                if (!changingAnimation && selected != null && selected != animationName)
+                    await ChangeAnimation(selected, false);
+            };
+            Find<Button>("ImportGif").Click += async delegate
+            {
+                var picker = new OpenFileDialog { Title = "导入本地 GIF 动画", Filter = "GIF 动画 (*.gif)|*.gif" };
+                if (picker.ShowDialog(panel) == true) await ChangeAnimation(picker.FileName, true);
+            };
+            Find<Button>("RemoveGif").Click += delegate
+            {
+                if (animationName == AnimationLibrary.DefaultName || changingAnimation) return;
+                if (MessageBox.Show(panel, "从本机动画库移除「" + animationName + "」并切回默认动画？",
+                    "移除动画", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+                try
+                {
+                    animations.Remove(animationName);
+                    ActivateAnimation(AnimationLibrary.DefaultName, animations.Load(AnimationLibrary.DefaultName));
+                    list.ItemsSource = animations.Names();
+                    list.SelectedIndex = 0;
+                }
+                catch (Exception error) { MessageBox.Show(panel, error.Message, "无法移除动画"); }
+            };
+            if (!smoke)
+            {
+                string saved = Registry.GetValue(Settings, "Animation", "") as string;
+                if (saved != null && list.Items.Contains(saved))
+                    panel.Dispatcher.BeginInvoke(new Action(delegate { list.SelectedItem = saved; }));
+            }
+        }
+
+        void PreviewAnimation()
+        {
+            var portrait = Find<Image>("Portrait");
+            portrait.BeginAnimation(Image.SourceProperty, null);
+            portrait.Source = (ImageSource)gif.KeyFrames[0].Value;
+            if (!portrait.IsVisible) return;
+            var preview = gif.Clone();
+            preview.RepeatBehavior = RepeatBehavior.Forever;
+            portrait.BeginAnimation(Image.SourceProperty, preview);
+        }
+
+        void ActivateAnimation(string name, ObjectAnimationUsingKeyFrames next)
+        {
+            Registry.SetValue(Settings, "Animation", name);
+            animationName = name;
+            gif = next;
+            PreviewAnimation();
+            Find<Button>("RemoveGif").IsEnabled = name != AnimationLibrary.DefaultName;
+        }
+
+        async Task ChangeAnimation(string selected, bool import)
+        {
+            var list = Find<ComboBox>("AnimationList");
+            var button = Find<Button>("ImportGif");
+            changingAnimation = true;
+            list.IsEnabled = button.IsEnabled = Find<Button>("RemoveGif").IsEnabled = false;
+            button.Content = "加载中…";
+            try
+            {
+                string name = selected;
+                var next = await Task.Run(delegate
+                {
+                    if (!import) return animations.Load(selected);
+                    ObjectAnimationUsingKeyFrames loaded;
+                    name = animations.Import(selected, out loaded);
+                    return loaded;
+                });
+                if (quitting) return;
+                if (import) list.ItemsSource = animations.Names();
+                ActivateAnimation(name, next);
+            }
+            catch (Exception error)
+            {
+                string message = error is InvalidDataException ? error.Message : "无法加载 GIF，请确认文件完整且可读取。";
+                if (panel.IsVisible) MessageBox.Show(panel, message, "未切换动画");
+            }
+            finally
+            {
+                list.SelectedItem = animationName;
+                list.ToolTip = animationName;
+                button.Content = "导入 GIF";
+                list.IsEnabled = button.IsEnabled = true;
+                Find<Button>("RemoveGif").IsEnabled = animationName != AnimationLibrary.DefaultName;
+                changingAnimation = false;
+            }
         }
 
         void SetupSlider(string name, int fallback)
@@ -734,7 +932,7 @@ namespace BangHe
             Find<TextBlock>("SizeValue").Text = size + "%";
             Find<TextBlock>("TransparencyValue").Text = transparency + "%";
             var portrait = Find<Image>("Portrait");
-            portrait.Height = 114 * size / 100;
+            portrait.Height = portrait.Width = 108 * size / 100;
             portrait.Opacity = 1 - transparency / 100;
             if (popup == null) return;
             popup.Opacity = portrait.Opacity;
@@ -748,9 +946,10 @@ namespace BangHe
         {
             if (popup != null) popup.Close();
             var area = Forms.Screen.FromHandle(handle).WorkingArea;
-            var scale = PresentationSource.FromVisual(panel).CompositionTarget.TransformToDevice;
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(panel).EnsureHandle());
+            double dpi = source.CompositionTarget.TransformToDevice.M11;
             int side = Math.Min(area.Width, area.Height);
-            popupSide = side / Math.Max(scale.M11, scale.M22);
+            popupSide = side / dpi;
             var image = new Image { Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             var title = new Border { CornerRadius = new CornerRadius(22), Background = new SolidColorBrush(Color.FromRgb(42,35,30)),
