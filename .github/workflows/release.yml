@@ -1,0 +1,51 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version, build and test
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { '' }
+          ./package.ps1 -Tag $tag
+
+      - name: Publish Windows x64 release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $asset = "BangHe-$tag-win-x64.exe"
+          $notes = @"
+          ## 棒喝 Windows 免安装版
+
+          下载 **$asset** 后双击运行。需要 Windows x64 和 .NET Framework 4.8。新版启动前，请先从系统托盘退出旧版。
+
+          - 微信和视频平台可分别设置循环提醒间隔，最短 15 秒。
+          - 微信视频号、抖音和 YouTube 可分别开启自动关闭，默认只提醒。
+          - 支持调节耄耋猫动画大小、透明度和音效。
+
+          程序未做数字签名。可用 SHA256SUMS.txt 核对下载文件。
+          "@
+          $notes | Set-Content -Path bin/notes.md -Encoding utf8
+          gh release create $tag "bin/dist/$asset" bin/dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "棒喝 $tag · Windows x64" --notes-file bin/notes.md --latest

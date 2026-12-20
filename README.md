@@ -2,11 +2,13 @@
 
 棒喝是一款 Windows 专注提醒工具。微信或视频平台用到设定时间，耄耋猫就会挥棒提醒。程序在本机运行，不用管理员权限，不安装服务，不联网。
 
+**[下载 Windows x64 免安装版](https://github.com/boqie/BangHe/releases/latest)** · 在 Assets 中选择以 `-win-x64.exe` 结尾的文件。需要 .NET Framework 4.8。
+
 <img src="docs/rules.png" width="430" alt="棒喝的监督规则界面，示例中微信每 15 秒提醒，视频每 30 秒提醒">
 
 ## 第一次用
 
-1. 在 Windows x64 上按下方步骤构建，双击 `bin\BangHe.exe`。启动时默认监督，点击黄色卡片左上角的开关可以暂停全部自动检测。设置自动保存。
+1. 双击下载的 EXE。启动时默认监督，点击黄色卡片左上角的开关可以暂停全部自动检测。设置自动保存。
 2. 在「监督规则」里分别设置微信和视频的提醒间隔。两组都可选 15 秒、30 秒或分钟档，也可以单独关闭。升级后会沿用旧版的分钟设置。
 3. 在「动画与音效」里拖动「动画大小」和「透明度」调整预览，再点「试挨一棒」测试完整 GIF 和音效。试打不计数。
 4. 打开微信里朋友发的视频号，保持播放器窗口打开、不要最小化，切回棒喝点「只检测」。这个按钮本身不会关闭任何页面。
@@ -54,3 +56,14 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\build.ps1
 
 - `bin\BangHe.exe --check`：一次只读检测，退出码 0 匹配，1 未匹配。使用 PowerShell 的 Start-Process -Wait -PassThru 可查看 ExitCode。
 - `bin\BangHe.exe --smoke`：加载面板并试播一轮无声动画，约 10 秒自动退出，不进行监控和关闭操作。
+
+## 发布新版
+
+将 `Main.xaml` 中的窗口标题、版本标签和 README 标题更新为同一版本，提交并推送到 `main`。例如发布 0.2.1 时，执行以下命令。
+
+```powershell
+git tag v0.2.1
+git push origin v0.2.1
+```
+
+GitHub Actions 会校验版本、编译并试播动画。通过后自动发布为 Latest，附带 EXE 和 SHA256SUMS.txt。普通提交不会发布。可在 Actions 的 Windows release 页面手动运行构建和测试，手动运行不会发布。
