@@ -109,11 +109,8 @@ namespace BangHe
             SetupSlider("Transparency", 10);
             UpdateAppearance();
             Find<Viewbox>("Brand").Child = (Canvas)Resource("Mark");
-            var mascot = (Canvas)Resource("Mascot");
-            var face = (Canvas)Resource("Mark");
-            ((UIElement)face.FindName("Tile")).Visibility = Visibility.Collapsed;
-            ((Viewbox)mascot.FindName("Face")).Child = face;
-            Find<Viewbox>("Mascot").Child = mascot;
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Mascot.png"))
+                Find<Image>("Mascot").Source = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             var nativeIcon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
             panel.Icon = Imaging.CreateBitmapSourceFromHIcon(nativeIcon.Handle, Int32Rect.Empty, null);
             var menu = new Forms.ContextMenuStrip();
